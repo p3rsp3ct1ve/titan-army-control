@@ -13,7 +13,7 @@ app_dir="$package_dir/usr/lib/titan-army-control"
 install -d "$app_dir/TitanArmyControl" "$package_dir/usr/bin" \
     "$package_dir/usr/share/applications" "$package_dir/DEBIAN"
 install -m644 run_app.py "$app_dir/run_app.py"
-install -m644 TitanArmyControl/{__init__,app,linux_backend,hdr_helper,tray_helper,version}.py \
+install -m644 TitanArmyControl/{__init__,app,hotkeys,linux_backend,hdr_helper,tray_helper,version}.py \
     "$app_dir/TitanArmyControl/"
 install -m644 TitanArmyControl/{ta-logo-white,ta-icon-black}.png \
     "$app_dir/TitanArmyControl/"

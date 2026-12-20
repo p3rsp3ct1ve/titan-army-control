@@ -4,7 +4,9 @@ import ctypes
 import pathlib
 import re
 import sys
+import queue
 import threading
+from TitanArmyControl.hotkeys import assignments
 import time
 import tkinter as tk
 import winreg
@@ -522,58 +524,93 @@ def parse_hotkey(text: str) -> tuple[int, int]:
 
 
 class HotkeyManager:
+    """One thread owns all registrations. Only Tk's thread invokes callbacks."""
+
     def __init__(self, root: tk.Tk, callback):
         self.root = root
         self.callback = callback
-        self.thread: threading.Thread | None = None
-        self.thread_id: int | None = None
-        self.ready = threading.Event()
-        self.error: str | None = None
+        self.requests = queue.Queue()
+        self.events = queue.SimpleQueue()
+        self.active = {}
+        self.indices = {}
+        self.thread = None
+        self.timer = None
+        self.generation = 0
 
-    def start(self, profiles: list[dict]) -> None:
-        self.stop()
-        self.ready.clear()
-        self.error = None
-        hotkeys = [(1000 + i, profile.get("hotkey", "")) for i, profile in enumerate(profiles)]
-        self.thread = threading.Thread(target=self._listen, args=(hotkeys,), daemon=True)
-        self.thread.start()
-        self.ready.wait(2)
-        if self.error:
-            raise ValueError(self.error)
-
-    def _listen(self, hotkeys: list[tuple[int, str]]) -> None:
-        self.thread_id = kernel32.GetCurrentThreadId()
-        registered: list[int] = []
+    def start(self, profiles: list[dict]) -> dict:
+        bindings, errors = assignments(profiles)
+        if self.thread is None:
+            self.thread = threading.Thread(target=self._listen, daemon=True)
+            self.thread.start()
+            self.timer = self.root.after(40, self._dispatch)
+        self.generation += 1
+        self.indices = bindings
+        reply = queue.Queue()
+        self.requests.put((self.generation, bindings, reply))
         try:
-            for hotkey_id, text in hotkeys:
-                modifiers, key = parse_hotkey(text)
-                if not user32.RegisterHotKey(None, hotkey_id, modifiers, key):
-                    self.error = f"Горячая клавиша {text} уже используется"
-                    for registered_id in registered:
-                        user32.UnregisterHotKey(None, registered_id)
-                    return
-                registered.append(hotkey_id)
-        except ValueError as error:
-            self.error = str(error)
-            return
-        finally:
-            self.ready.set()
+            errors.update(reply.get(timeout=2))
+        except queue.Empty:
+            raise RuntimeError("Hotkey registration timed out") from None
+        return errors
 
+    def _dispatch(self):
+        self.timer = self.root.after(40, self._dispatch)
+        while not self.events.empty():
+            generation, binding = self.events.get()
+            if generation == self.generation and binding in self.indices:
+                self.callback(self.indices[binding])
+
+    def _sync(self, bindings):
+        errors = {}
+        for binding in self.active.keys() - bindings.keys():
+            if user32.UnregisterHotKey(None, self.active[binding]):
+                del self.active[binding]
+        for binding, index in bindings.items():
+            if binding in self.active:
+                continue
+            hotkey_id = next(i for i in range(1000, 0xC000) if i not in self.active.values())
+            modifiers, key = parse_hotkey(binding)
+            ctypes.set_last_error(0)
+            if user32.RegisterHotKey(None, hotkey_id, modifiers, key):
+                self.active[binding] = hotkey_id
+            else:
+                code = ctypes.get_last_error()
+                errors[index] = f"RegisterHotKey (Win32 {code}): {ctypes.FormatError(code).strip()}" if code else "RegisterHotKey failed (no Win32 error code)"
+        return errors
+
+    def _listen(self):
         message = wintypes.MSG()
-        while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
-            if message.message == 0x0312:
-                index = int(message.wParam) - 1000
-                self.root.after(0, self.callback, index)
-        for hotkey_id in registered:
-            user32.UnregisterHotKey(None, hotkey_id)
+        generation = 0
+        try:
+            while True:
+                try:
+                    request = self.requests.get(timeout=0.03)
+                except queue.Empty:
+                    while user32.PeekMessageW(ctypes.byref(message), None, 0x0312, 0x0312, 1):
+                        for binding, hotkey_id in self.active.items():
+                            if hotkey_id != message.wParam:
+                                continue
+                            # A queued message may refer to a recycled registration ID.
+                            modifiers, key = parse_hotkey(binding)
+                            if message.lParam == (key << 16) | (modifiers & 0xF):
+                                self.events.put((generation, binding))
+                            break
+                    continue
+                if request is None:
+                    return
+                generation, bindings, reply = request
+                reply.put(self._sync(bindings))
+        finally:
+            for hotkey_id in self.active.values():
+                user32.UnregisterHotKey(None, hotkey_id)
+            self.active.clear()
 
     def stop(self) -> None:
-        if self.thread_id:
-            user32.PostThreadMessageW(self.thread_id, 0x0012, 0, 0)
-        if self.thread and self.thread.is_alive():
-            self.thread.join(timeout=1)
-        self.thread = None
-        self.thread_id = None
+        if self.thread is not None:
+            self.root.after_cancel(self.timer)
+            self.requests.put(None)
+            self.thread.join()
+            self.thread = None
 
 
 def acquire_single_instance() -> bool:

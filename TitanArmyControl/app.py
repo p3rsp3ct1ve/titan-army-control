@@ -12,6 +12,7 @@ import time
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import messagebox, ttk
+from TitanArmyControl.hotkeys import OPTIONS, assignments, normalize
 from TitanArmyControl.version import VERSION
 
 if sys.platform == "win32":
@@ -52,7 +53,7 @@ TEXT = {
         "apply_error": "Ошибка применения", "applied": "Применён профиль: {name}",
         "monitor_missing": "Монитор Titan Army не найден",
         "multiple_monitors": "Найдено несколько подходящих мониторов",
-        "hotkey_busy": "Горячая клавиша {hotkey} уже используется",
+        "inactive": "Не работают следующие сочетания клавиш",
         "profile": "Профиль {number}", "desktop": "Рабочий стол", "sdr": "Игры SDR",
         "monitor": "Монитор", "refresh_monitors": "Обновить",
         "choose_monitor": "Выберите монитор",
@@ -73,7 +74,7 @@ TEXT = {
         "apply_error": "Apply failed", "applied": "Applied profile: {name}",
         "monitor_missing": "Titan Army monitor was not found",
         "multiple_monitors": "Multiple matching monitors were found",
-        "hotkey_busy": "Hotkey {hotkey} is already in use",
+        "inactive": "The following shortcuts are inactive",
         "profile": "Profile {number}", "desktop": "Desktop", "sdr": "SDR Gaming",
         "monitor": "Monitor", "refresh_monitors": "Refresh",
         "choose_monitor": "Select a monitor",
@@ -142,10 +143,7 @@ class App:
         self.refresh_list()
         self.select_profile(0)
         self.start_tray()
-        try:
-            self.hotkeys.start(self.profiles)
-        except (ValueError, RuntimeError) as error:
-            messagebox.showwarning(APP_NAME, str(error))
+        self.register_hotkeys()
         if "--minimized" in sys.argv and self.tray_icon:
             root.after(0, root.withdraw)
 
@@ -369,7 +367,12 @@ class App:
         self.hotkey_label.grid(row=5, column=0, sticky="w", pady=6)
         hotkey_row = ttk.Frame(editor)
         hotkey_row.grid(row=5, column=1, sticky="w", padx=(14, 0), pady=6)
-        ttk.Label(hotkey_row, text="Ctrl + Alt +", font=(UI_FONT, 10, "bold")).pack(side="left")
+        self.modifier_var = tk.StringVar()
+        ttk.Combobox(
+            hotkey_row, width=19, state="readonly", style="Dark.TCombobox",
+            values=OPTIONS, textvariable=self.modifier_var,
+        ).pack(side="left")
+        ttk.Label(hotkey_row, text=" +").pack(side="left")
         self.hotkey_digit_var = tk.StringVar()
         self.hotkey_combo = ttk.Combobox(
             hotkey_row,
@@ -433,6 +436,8 @@ class App:
         self.save_button.configure(text=self.t("save"))
         self.apply_button.configure(text=self.t("apply"))
         self.status_var.set(self.t("ready"))
+        self.root.update_idletasks()
+        self.root.minsize(max(650, self.root.winfo_reqwidth()), max(550, self.root.winfo_reqheight()))
 
     def change_language(self, _event=None) -> None:
         mode = self.selected_autostart_mode()
@@ -504,8 +509,12 @@ class App:
         self.hdr_var.set(bool(profile.get("hdr", False)))
         self.on_hdr_toggle()
         hotkey = str(profile.get("hotkey", "Ctrl+Alt+0"))
-        digit = hotkey.rsplit("+", 1)[-1] if hotkey.rsplit("+", 1)[-1] in "0123456789" else "0"
-        self.hotkey_digit_var.set(digit)
+        try:
+            modifiers, key = normalize(hotkey).rsplit("+", 1)
+        except ValueError:
+            modifiers, key = "Ctrl+Alt", "0"
+        self.modifier_var.set(modifiers)
+        self.hotkey_digit_var.set(key)
 
     def on_select(self, _event=None) -> None:
         selection = self.profile_list.curselection()
@@ -552,7 +561,8 @@ class App:
             messagebox.showinfo(APP_NAME, self.t("max_profiles"))
             return
         number = len(self.profiles) + 1
-        hotkey_number = number if number < 10 else 0
+        used, _ = assignments(self.profiles)
+        hotkey_number = next(i % 10 for i in range(1, 11) if f"Ctrl+Alt+{i % 10}" not in used)
         self.profiles.append(
             {
                 "name": self.t("profile", number=number),
@@ -580,12 +590,9 @@ class App:
         if not name:
             messagebox.showwarning(APP_NAME, self.t("enter_name"))
             return False
-        hotkey = f"Ctrl+Alt+{self.hotkey_digit_var.get()}"
-        duplicate = next(
-            (i for i, profile in enumerate(self.profiles) if i != self.selected and profile["hotkey"].upper() == hotkey.upper()),
-            None,
-        )
-        if duplicate is not None:
+        hotkey = f"{self.modifier_var.get()}+{self.hotkey_digit_var.get()}"
+        others, _ = assignments([p for i, p in enumerate(self.profiles) if i != self.selected])
+        if hotkey in others:
             messagebox.showwarning(APP_NAME, self.t("duplicate_hotkey"))
             return False
         try:
@@ -619,10 +626,25 @@ class App:
         if self.save_current():
             self.apply_profile(self.selected)
 
+    def register_hotkeys(self) -> None:
+        try:
+            errors = self.hotkeys.start(self.profiles)
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+            messagebox.showwarning(APP_NAME, str(error))
+            return
+        if errors:
+            lines = [self.t("inactive"), ""]
+            for index, reason in errors.items():
+                profile = self.profiles[index]
+                if reason == "duplicate_hotkey":
+                    reason = self.t(reason)
+                lines.append(f"{profile['name']} ({profile.get('hotkey', '')}) — {reason}")
+            messagebox.showwarning(APP_NAME, "\n".join(lines))
+
     def persist_and_register(self) -> bool:
         try:
-            self.hotkeys.start(self.profiles)
             save_settings(self.profiles, self.language, self.selected_monitor)
+            self.register_hotkeys()
             return True
         except (OSError, ValueError, RuntimeError) as error:
             messagebox.showerror(APP_NAME, str(error))

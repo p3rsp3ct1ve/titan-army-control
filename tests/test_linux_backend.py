@@ -9,6 +9,25 @@ from TitanArmyControl import hdr_helper
 
 
 class LinuxBackendTests(unittest.TestCase):
+    def test_failed_shortcut_does_not_block_next_profile(self):
+        def gsettings(*args):
+            if args[0] == "get":
+                return "@as []"
+            if args[-1] == "<Shift>1":
+                raise RuntimeError("binding rejected")
+
+        with patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "GNOME"}), \
+             patch.object(backend.shutil, "which", return_value="/usr/bin/gsettings"), \
+             patch.object(backend, "_gsettings", side_effect=gsettings) as settings:
+            errors = backend.HotkeyManager(MagicMock(), MagicMock()).start([
+                {"name": "First", "hotkey": "Shift+1"},
+                {"name": "Second", "hotkey": "Ctrl+Win+2"},
+            ])
+        self.assertEqual(errors, {0: "binding rejected"})
+        self.assertEqual(settings.call_args_list[-2].args[-1], "<Control><Super>2")
+        self.assertNotIn("titanarmy0/", settings.call_args.args[-1])
+        self.assertIn("titanarmy1/", settings.call_args.args[-1])
+
     def test_tray_exit_command_calls_exit_callback(self):
         tray = backend.TrayIcon.__new__(backend.TrayIcon)
         tray.process = MagicMock()

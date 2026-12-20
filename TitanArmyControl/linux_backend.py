@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from TitanArmyControl.hotkeys import assignments
+
 import ast
 import ctypes
 import fcntl
@@ -212,7 +214,7 @@ class HotkeyManager:
         self.root = root
         self.callback = callback
 
-    def start(self, profiles: list[dict]) -> None:
+    def start(self, profiles: list[dict]) -> dict:
         if "GNOME" not in os.environ.get("XDG_CURRENT_DESKTOP", "").upper():
             raise ValueError("Global hotkeys currently require GNOME")
         if not shutil.which("gsettings"):
@@ -222,17 +224,23 @@ class HotkeyManager:
         own = [f"{HOTKEY_ROOT}titanarmy{i}/" for i in range(len(profiles))]
         retained = [path for path in paths if not path.startswith(f"{HOTKEY_ROOT}titanarmy")]
         command = _launcher_command()
-        for index, profile in enumerate(profiles):
+        bindings, errors = assignments(profiles)
+        names = {"Ctrl": "Control", "Win": "Super"}
+        installed = []
+        for binding, index in bindings.items():
             schema = f"{HOTKEY_SCHEMA}:{own[index]}"
-            binding = profile.get("hotkey", "")
-            match = re.fullmatch(r"Ctrl\+Alt\+([0-9])", binding, re.IGNORECASE)
-            if not match:
-                raise ValueError(f"Unsupported GNOME hotkey: {binding}")
-            _gsettings("set", schema, "name", f"Titan Army: {profile['name']}")
-            _gsettings("set", schema, "command", f"{command} --apply-profile {index}")
-            _gsettings("set", schema, "binding", f"<Control><Alt>{match.group(1)}")
-        serialized = "[" + ", ".join(repr(path) for path in retained + own) + "]"
+            *mods, key = binding.split("+")
+            accelerator = "".join(f"<{names.get(mod, mod)}>" for mod in mods) + key
+            try:
+                _gsettings("set", schema, "name", f"Titan Army: {profiles[index]['name']}")
+                _gsettings("set", schema, "command", f"{command} --apply-profile {index}")
+                _gsettings("set", schema, "binding", accelerator)
+                installed.append(own[index])
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                errors[index] = str(error)
+        serialized = "[" + ", ".join(repr(path) for path in retained + installed) + "]"
         _gsettings("set", "org.gnome.settings-daemon.plugins.media-keys", "custom-keybindings", serialized)
+        return errors
 
     def stop(self) -> None:
         pass

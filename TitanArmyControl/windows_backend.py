@@ -478,13 +478,19 @@ def autostart_command(minimized: bool) -> str:
     return f"{command} --minimized" if minimized else command
 
 
-def read_autostart_mode() -> str:
+def read_autostart_mode(*, sync_path: bool = False) -> str:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_KEY) as key:
-            command, _kind = winreg.QueryValueEx(key, AUTOSTART_NAME)
+            command, kind = winreg.QueryValueEx(key, AUTOSTART_NAME)
     except FileNotFoundError:
         return "off"
-    return "tray" if "--minimized" in str(command).lower() else "window"
+    mode = "tray" if str(command).lower().endswith(" --minimized") else "window"
+    # Only migrate commands written by the packaged app, never a developer's python.exe.
+    if (sync_path and getattr(sys, "frozen", False) and kind == winreg.REG_SZ
+            and re.fullmatch(r'"[^"]+\.exe"(?: --minimized)?', str(command), re.I)
+            and command != autostart_command(mode == "tray")):
+        write_autostart_mode(mode)
+    return mode
 
 
 def write_autostart_mode(mode: str) -> None:

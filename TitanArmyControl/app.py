@@ -216,7 +216,14 @@ class App:
 
         startup = ttk.Frame(outer)
         startup.pack(fill="x", pady=(0, 12))
-        current_startup = read_autostart_mode()
+        try:
+            current_startup = read_autostart_mode(sync_path=True)
+        except (OSError, UnicodeError) as error:
+            messagebox.showwarning(APP_NAME, f"{self.t('autostart')} — {error}")
+            try:
+                current_startup = read_autostart_mode()
+            except (OSError, UnicodeError):
+                current_startup = "off"
         self.autostart_var = tk.BooleanVar(value=current_startup != "off")
         self.autostart_check = ttk.Checkbutton(
             startup, variable=self.autostart_var, command=self.change_autostart

@@ -177,12 +177,24 @@ def _desktop_command(minimized: bool = False) -> str:
     return " ".join(quote(part) for part in _launcher_parts(minimized))
 
 
-def read_autostart_mode() -> str:
+def read_autostart_mode(*, sync_path: bool = False) -> str:
     try:
         data = AUTOSTART_PATH.read_text(encoding="utf-8")
     except FileNotFoundError:
         return "off"
-    return "tray" if "--minimized" in data else "window"
+    if re.search(r"^(?:Hidden=true|X-GNOME-Autostart-enabled=false)\s*$", data, re.M | re.I):
+        return "off"
+    entry = re.search(r"^Exec=(.*)$", data, re.M)
+    if not entry:
+        return "off"
+    command = entry.group(1)
+    mode = "tray" if command.endswith((' "--minimized"', ' --minimized')) else "window"
+    packaged = getattr(sys, "frozen", False) or pathlib.Path(__file__).resolve().parent.parent == pathlib.Path("/usr/lib/titan-army-control")
+    if sync_path and packaged and f"Name={APP_NAME}\n" in data:
+        updated = _desktop_command(mode == "tray")
+        if command != updated:
+            AUTOSTART_PATH.write_text(data[:entry.start(1)] + updated + data[entry.end(1):], encoding="utf-8")
+    return mode
 
 
 def write_autostart_mode(mode: str) -> None:

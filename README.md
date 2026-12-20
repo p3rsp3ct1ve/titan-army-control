@@ -7,7 +7,7 @@
 Скачивайте файлы со страницы **Releases**:
 
 - Windows: `TitanArmyControl.exe` — запустите файл без установки.
-- Ubuntu/Debian: `titan-army-control_0.1.4_all.deb` — установите пакет через менеджер пакетов.
+- Ubuntu/Debian: в папке загрузки выполните `sudo apt install ./titan-army-control_0.1.4-1_all.deb`. APT установит зависимости, а пакет настроит доступ к шинам видеоконтроллера для активного локального сеанса.
 - Другие системы Linux: исходники можно собрать локально; готовый `TitanArmyControl-linux` также присутствует в Release.
 
 Для работы с монитором нужны совместимый Titan Army и доступ к его управлению через DDC/CI. Проверенная последовательность команд описана в документации.
@@ -34,4 +34,4 @@ PyInstaller собирает приложение для той операцио
 bash build-linux-deb.sh
 ```
 
-Результат: `dist/titan-army-control_0.1.4_all.deb`. Для автономного Linux-бинарника нужен Python 3 с Tk/Tcl и `bash build-linux.sh`; результат — `dist/TitanArmyControl-linux`.
+Результат: `dist/titan-army-control_0.1.4-1_all.deb`. Для автономного Linux-бинарника нужен Python 3 с Tk/Tcl и `bash build-linux.sh`; результат — `dist/TitanArmyControl-linux`.
